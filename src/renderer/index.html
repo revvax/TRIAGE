@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TRIAGE</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="supervisor-bar">
+    <div class="supervisor-left">
+      <span class="rule-indicator">
+        <span class="dot dot-ack"></span>
+        <span class="label">ACK</span>
+      </span>
+      <span class="rule-indicator">
+        <span class="dot dot-clr"></span>
+        <span class="label">CLR</span>
+      </span>
+      <span class="rule-indicator">
+        <span class="dot dot-rvl"></span>
+        <span class="label">RvL</span>
+      </span>
+    </div>
+    <span id="repo-status">REPO: –</span>
+    <span id="loop-counter">LOOP: 0</span>
+  </div>
+
+  <div id="panels-container">
+    <div id="panel-ai" class="panel">
+      <div class="panel-header">CLAUDE AI &middot; ORCHESTRATOR</div>
+      <div class="panel-content"></div>
+    </div>
+    <div class="panel-divider"></div>
+    <div id="panel-maker" class="panel">
+      <div class="panel-header">MAKER &middot; CLAUDE CODE</div>
+      <div class="panel-content"></div>
+    </div>
+    <div class="panel-divider"></div>
+    <div id="panel-checker" class="panel">
+      <div class="panel-header">CHECKER &middot; DETERMINISTISCH</div>
+      <div class="panel-content"></div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
