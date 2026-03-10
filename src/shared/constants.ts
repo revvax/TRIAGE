@@ -31,6 +31,10 @@ export const IPC_CHANNELS = {
   LOOP_RESUME: 'loop:resume',
   LOOP_ABORT: 'loop:abort',
   LOOP_COMPLETE: 'loop:complete',
+  LOOP_STOP: 'loop:stop',
+  LOOP_QUEUE_UPDATE: 'loop:queue-update',
+  LOOP_HEARTBEAT: 'loop:heartbeat',
+  OPEN_LOGS: 'app:open-logs',
 
   // R4
   R4_CLEAR: 'supervisor:r4-clear',
@@ -45,13 +49,19 @@ export const IPC_CHANNELS = {
   REPO_CONNECT: 'repo:connect',
   REPO_DISCONNECT: 'repo:disconnect',
   REPO_STATUS: 'repo:status',
+  CONNECT_RESULT: 'repo:connect-result',
+
+  // Auth
+  AUTH_SET_KEY: 'auth:set-key',
+  AUTH_LOAD_KEY: 'auth:load-key',
+  AUTH_KEY_LOADED: 'auth:key-loaded',
 } as const;
 
 export const TIMEOUTS = {
   ACK: 5000,
   CLR: 3000,
   COMMAND: 120000,
-  CLAUDE: 300000,
+  AI_PROVIDER: 300000,
   HEALTH_CHECK: 30000,
   RVL_WARNING: 60000,
   R4_CLEAR: 5000,

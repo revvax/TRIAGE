@@ -75,6 +75,201 @@ html, body {
   color: #f5f0eb99;
 }
 
+/* ── Stop Button (Animated Pill) ── */
+@property --angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+#stop-btn {
+  -webkit-app-region: no-drag;
+  position: relative;
+  width: 140px;
+  height: 36px;
+  border-radius: 18px;
+  background: #2d2820;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-left: 12px;
+  padding: 0;
+  overflow: visible;
+  z-index: 1;
+  transition: background 0.15s;
+}
+
+.stop-button-text {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* ── IDLE state ── */
+.stop-button--idle {
+  border: 1px solid #3a332a;
+  cursor: default;
+}
+
+.stop-button--idle .stop-button-text {
+  color: #6a6058;
+}
+
+/* ── WORKING state ── */
+.stop-button--working {
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.stop-button--working .stop-button-text {
+  color: #f5f0eb;
+}
+
+.stop-button--working::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  right: -2px;
+  bottom: -2px;
+  border-radius: 20px;
+  background: conic-gradient(
+    from var(--angle, 0deg),
+    transparent 0%,
+    transparent 60%,
+    #e07a5f 75%,
+    #e8c46a 85%,
+    #e07a5f 95%,
+    transparent 100%
+  );
+  z-index: -1;
+  animation: rotate-glow 2s linear infinite;
+}
+
+.stop-button--working::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  border-radius: 16px;
+  background: #2d2820;
+  z-index: 0;
+}
+
+.stop-button--working .stop-button-text {
+  z-index: 2;
+}
+
+.stop-button--working:hover {
+  background: #3a332a;
+}
+
+.stop-button--working:hover::after {
+  background: #3a332a;
+}
+
+@keyframes rotate-glow {
+  from { --angle: 0deg; }
+  to { --angle: 360deg; }
+}
+
+/* ── Flash on click ── */
+.stop-button--flash::before {
+  background: #e07a5f !important;
+  animation: none !important;
+}
+
+/* ── PAUSED state ── */
+.stop-button--paused {
+  border: 2px solid #e8c46a;
+  cursor: default;
+}
+
+.stop-button--paused .stop-button-text {
+  color: #e8c46a;
+}
+
+.stop-button--paused::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  right: -2px;
+  bottom: -2px;
+  border-radius: 20px;
+  background: conic-gradient(
+    from var(--angle, 0deg),
+    transparent 0%,
+    transparent 60%,
+    #e07a5f 75%,
+    #e8c46a 85%,
+    #e07a5f 95%,
+    transparent 100%
+  );
+  z-index: -1;
+  animation: rotate-glow 2s linear infinite;
+  animation-play-state: paused;
+}
+
+.stop-button--paused::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  border-radius: 16px;
+  background: #2d2820;
+  z-index: 0;
+}
+
+/* ── STALE state (heartbeat lost) ── */
+.stop-button--stale {
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.stop-button--stale .stop-button-text {
+  color: #e07a5f;
+  animation: blink 1s ease-in-out infinite;
+  z-index: 2;
+}
+
+.stop-button--stale::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  right: -2px;
+  bottom: -2px;
+  border-radius: 20px;
+  background: #e07a5f;
+  opacity: 0.4;
+  z-index: -1;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+.stop-button--stale::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  border-radius: 16px;
+  background: #2d2820;
+  z-index: 0;
+}
+
 /* ── Panels Container ── */
 #panels-container {
   display: flex;
@@ -303,6 +498,50 @@ html, body {
   cursor: default;
 }
 
+/* ── Queue Bar ── */
+.ai-queue-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid #2d2820;
+  background: #1e1b16;
+  flex-shrink: 0;
+}
+
+.queue-label {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: #f5f0eb99;
+  white-space: nowrap;
+}
+
+.queue-dots {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.queue-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.queue-dot--done {
+  background: #7a9e7e;
+}
+
+.queue-dot--active {
+  background: #e8c46a;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+.queue-dot--pending {
+  background: #3a332a;
+}
+
 /* ── Input Bar ── */
 .ai-input-bar {
   display: flex;
@@ -337,7 +576,7 @@ html, body {
 }
 
 .ai-send-btn {
-  background: #8e7cc3;
+  background: #c4956a;
   color: #1a1714;
   border: none;
   border-radius: 4px;
@@ -461,4 +700,312 @@ html, body {
   font-size: 12px;
   letter-spacing: 1px;
   color: #e07a5f;
+}
+
+/* ── Terminal Panel Content (no padding, fill height) ── */
+#panel-maker .panel-content,
+#panel-checker .panel-content {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* ── Startup Dialog ── */
+#startup-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(26, 23, 20, 0.92);
+}
+
+.startup-dialog {
+  background: #252118;
+  border: 1px solid #e8c46a44;
+  border-radius: 8px;
+  padding: 32px 36px;
+  width: 380px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+
+.startup-dialog--wide {
+  width: 440px;
+}
+
+.startup-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 6px;
+  text-transform: uppercase;
+  color: #e8c46a;
+  text-align: center;
+  margin-bottom: 4px;
+}
+
+.startup-subtitle {
+  font-size: 10px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #8a807866;
+  text-align: center;
+  margin-bottom: 28px;
+}
+
+.startup-field {
+  margin-bottom: 16px;
+}
+
+.startup-field label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #f5f0eb99;
+  margin-bottom: 6px;
+}
+
+.startup-field input {
+  width: 100%;
+  background: #14120f;
+  border: 1px solid #2d2820;
+  border-radius: 4px;
+  padding: 10px 12px;
+  color: #f5f0eb;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.startup-field input:focus {
+  border-color: #e8c46a66;
+}
+
+.startup-field input::placeholder {
+  color: #8a807844;
+}
+
+.startup-field-error {
+  font-size: 11px;
+  color: #e07a5f;
+  margin-top: 4px;
+}
+
+.startup-field-hint {
+  font-size: 10px;
+  color: #8a807866;
+  margin-top: 4px;
+}
+
+/* ── Provider Tiles ── */
+.provider-section {
+  margin-bottom: 20px;
+}
+
+.provider-tiles {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.provider-tile {
+  width: 120px;
+  height: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: #2d2820;
+  border: 1px solid #3a332a;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+  font-family: inherit;
+  padding: 0;
+}
+
+.provider-tile-name {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #8a8078;
+  transition: color 0.15s;
+}
+
+.provider-tile-sub {
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: #8a807866;
+  transition: color 0.15s;
+}
+
+.provider-tile:hover {
+  border-color: #c4956a88;
+}
+
+.provider-tile--active {
+  border: 2px solid #c4956a;
+}
+
+.provider-tile--active .provider-tile-name {
+  color: #f5f0eb;
+}
+
+.provider-tile--active .provider-tile-sub {
+  color: #f5f0eb99;
+}
+
+.provider-form {
+  transition: opacity 0.2s;
+}
+
+.key-status {
+  display: inline-block;
+  font-size: 11px;
+  margin-top: 4px;
+  font-weight: 600;
+}
+.key-status--pending { color: #e8c46a; }
+.key-status--valid   { color: #7a9e7e; }
+.key-status--invalid { color: #e07a5f; }
+
+.startup-field input.input-error {
+  border-color: #e07a5f;
+}
+
+#startup-connect-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  background: #c4956a;
+  color: #1a1714;
+  border: none;
+  border-radius: 4px;
+  padding: 10px 0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+#startup-connect-btn:hover {
+  opacity: 0.85;
+}
+
+#startup-connect-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn-spinner {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #1a1714;
+  margin-right: 8px;
+  animation: pulse 1s ease-in-out infinite;
+  vertical-align: middle;
+}
+
+#startup-overlay.startup-fade-out {
+  animation: fadeOut 0.4s ease-out forwards;
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.connect-success-toast {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #252118;
+  border: 1px solid #7a9e7e66;
+  border-radius: 6px;
+  padding: 10px 20px;
+  color: #7a9e7e;
+  font-size: 12px;
+  letter-spacing: 1px;
+  z-index: 1001;
+  animation: toastFade 3s ease-in-out forwards;
+}
+
+@keyframes toastFade {
+  0% { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+  15% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  85% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-10px); }
+}
+
+/* ── Error Dialog ── */
+.error-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(26, 23, 20, 0.7);
+}
+
+.error-dialog {
+  background: #252118;
+  border: 1px solid #e07a5f66;
+  border-radius: 8px;
+  padding: 24px 28px;
+  width: 360px;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+}
+
+.error-dialog-title {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: #e07a5f;
+  margin-bottom: 12px;
+}
+
+.error-dialog-message {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #f5f0eb;
+  margin-bottom: 16px;
+}
+
+.error-dialog-close {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 1px solid #e07a5f44;
+  color: #e07a5f;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  padding: 8px 0;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.error-dialog-close:hover {
+  background: #e07a5f22;
+  border-color: #e07a5f;
 }

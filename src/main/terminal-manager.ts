@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { spawn, IPty } from 'node-pty';
+import log from 'electron-log';
 import { PanelId } from '../shared/types';
 import { TERMINAL_MARKER, MARKER_REGEX, TIMEOUTS } from '../shared/constants';
 
@@ -28,12 +29,15 @@ export class TerminalManager extends EventEmitter {
     }
 
     const shell = process.env.SHELL || '/bin/bash';
+    const cleanEnv = { ...process.env, ...env };
+    // Entferne CLAUDECODE damit Claude Code in Maker-Terminals gestartet werden kann
+    delete cleanEnv.CLAUDECODE;
     const pty = spawn(shell, [], {
       name: 'xterm-256color',
       cols: 120,
       rows: 30,
       cwd,
-      env: { ...process.env, ...env } as Record<string, string>,
+      env: cleanEnv as Record<string, string>,
     });
 
     const instance: TerminalInstance = {
@@ -53,6 +57,7 @@ export class TerminalManager extends EventEmitter {
         const match = MARKER_REGEX.exec(clean);
         if (match) {
           const exitCode = parseInt(match[1], 10);
+          log.info(`[MARKER] ${instance.panelId}: exit ${exitCode}`);
           // Output is everything between the command echo and the marker
           const markerIdx = clean.indexOf(match[0]);
           const output = clean.substring(0, markerIdx).trim();
@@ -90,8 +95,9 @@ export class TerminalManager extends EventEmitter {
     }
 
     this.emit('panel-working', panelId);
+    log.info(`[TERMINAL] ${panelId}: ${command.substring(0, 80)}`);
 
-    const timeout = panelId === 'maker' ? TIMEOUTS.CLAUDE : TIMEOUTS.COMMAND;
+    const timeout = panelId === 'maker' ? TIMEOUTS.AI_PROVIDER : TIMEOUTS.COMMAND;
 
     return new Promise<{ output: string; exitCode: number }>((resolve, reject) => {
       instance.buffer = '';
@@ -106,7 +112,10 @@ export class TerminalManager extends EventEmitter {
         reject(new Error(`Command timed out after ${timeout}ms on panel ${panelId}`));
       }, timeout);
 
-      const markerCmd = `${command}; echo "${TERMINAL_MARKER}$?___"`;
+      // Marker auf eigener Zeile: \n trennt den Befehl vom echo.
+      // Kritisch fuer Heredoc-Befehle: EOF muss allein auf der Zeile stehen,
+      // "; echo ..." wuerde den Heredoc-Terminator brechen.
+      const markerCmd = `${command}\necho "${TERMINAL_MARKER}$?___"`;
       instance.pty.write(markerCmd + '\r');
     });
   }
@@ -123,10 +132,10 @@ export class TerminalManager extends EventEmitter {
   // ── 4. clearBuffer ──────────────────────────────────────────────
   clearBuffer(panelId: PanelId): void {
     const instance = this.terminals.get(panelId);
-    if (!instance) {
-      return;
+    if (instance) {
+      instance.buffer = '';
     }
-    instance.buffer = '';
+    // Immer emittieren — auch fuer Panels ohne Terminal (z.B. 'ai')
     this.emit('terminal-clear', panelId);
   }
 

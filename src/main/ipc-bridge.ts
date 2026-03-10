@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from 'electron';
+import log from 'electron-log';
 import { IPC_CHANNELS } from '../shared/constants';
 
 export class IPCBridge {
@@ -11,7 +12,7 @@ export class IPCBridge {
   setupChannels(): void {
     for (const [key, channel] of Object.entries(IPC_CHANNELS)) {
       ipcMain.on(channel, (_event, ...data: unknown[]) => {
-        console.log(`[IPC] ${channel}:`, ...data);
+        log.info(`[IPC] ${channel}:`, ...data);
       });
     }
   }

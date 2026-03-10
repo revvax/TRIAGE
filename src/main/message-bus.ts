@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { createHash } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
+import log from 'electron-log';
 import { BusMessage, PanelId, MessageType, MakerOutput, CheckerOutput } from '../shared/types';
 import { SupervisorService } from './supervisor';
 import { TerminalManager } from './terminal-manager';
@@ -44,9 +45,11 @@ export class MessageBus extends EventEmitter {
     };
 
     this.messageLog.push(msg);
+    log.info(`[TRIAGE] Bus.send: ${source} -> ${target} (${type})`);
 
     // KERNREGEL: Jede Message geht durch den Supervisor
     const result = await this.supervisor.routeMessage(msg);
+    log.info(`[TRIAGE] Bus.send result: ${result.success ? 'OK' : result.reason}`);
     return result;
   }
 
@@ -78,6 +81,13 @@ export class MessageBus extends EventEmitter {
 
   // ── 4. deliverToTarget ──────────────────────────────────────────────
   private async deliverToTarget(msg: BusMessage): Promise<void> {
+    log.info(`[TRIAGE] Delivering to ${msg.target}: ${msg.payload.substring(0, 80)}...`);
+
+    // Auto-ACK: bestaetige Empfang an Supervisor (naechster Tick, nach Listener-Registrierung)
+    setTimeout(() => {
+      this.supervisor.emit(`ack:${msg.id}`, msg.payloadHash);
+    }, 0);
+
     if (msg.target === 'maker' || msg.target === 'checker') {
       try {
         const { output, exitCode } = await this.terminalManager.executeCommand(
@@ -90,6 +100,7 @@ export class MessageBus extends EventEmitter {
             ? OutputParser.parseMakerOutput(output, exitCode)
             : OutputParser.parseCheckerOutput(msg.payload, output, exitCode);
 
+        log.info(`[TRIAGE] Command result from ${msg.target} (exit ${exitCode})`);
         this.emit('command-result', {
           messageId: msg.id,
           target: msg.target,

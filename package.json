@@ -4,7 +4,7 @@
   "description": "",
   "main": "dist/main/index.js",
   "scripts": {
-    "build": "tsc && cp src/renderer/index.html src/renderer/styles.css dist/renderer/",
+    "build": "tsc && esbuild src/renderer/renderer.ts --bundle --platform=browser --outfile=dist/renderer/renderer.js --format=iife --sourcemap && esbuild src/main/preload.ts --bundle --platform=node --outfile=dist/main/preload.js --format=cjs --external:electron && cp src/renderer/index.html src/renderer/styles.css dist/renderer/ && cp node_modules/@xterm/xterm/css/xterm.css dist/renderer/xterm.css",
     "start": "npm run build && electron ."
   },
   "keywords": [],
@@ -19,6 +19,7 @@
     "@xterm/xterm": "^6.0.0",
     "better-sqlite3": "^12.6.2",
     "electron": "^40.8.0",
+    "electron-log": "^5.4.3",
     "electron-store": "^11.0.2",
     "highlight.js": "^11.11.1",
     "marked": "^17.0.4",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.4.0",
+    "esbuild": "^0.25.12",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
   }

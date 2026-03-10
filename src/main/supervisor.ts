@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { createHash } from 'crypto';
+import log from 'electron-log';
 import {
   BusMessage,
   PanelId,
@@ -38,8 +39,11 @@ export class SupervisorService extends EventEmitter {
 
   // ── 1. routeMessage ──────────────────────────────────────────────
   async routeMessage(msg: BusMessage): Promise<{ success: boolean; reason?: string }> {
+    log.info(`[SUPERVISOR] Route: ${msg.source} → ${msg.target} (${msg.type})`);
+
     // R6: Frozen queues — only correction messages may pass
     if (this.frozenQueues && msg.type !== 'correction') {
+      log.info(`[R6-FREEZE] Queued ${msg.id} — queues frozen`);
       const queue = this.queues.get(msg.target) || [];
       queue.push(msg);
       this.queues.set(msg.target, queue);
@@ -48,6 +52,7 @@ export class SupervisorService extends EventEmitter {
 
     // RvL check
     const rvlResult = this.checkRvL(msg);
+    log.info(`[R3-RvL] ${msg.source} → ${msg.target}: ${rvlResult.proceed ? 'PROCEED' : 'QUEUED'}`);
     if (!rvlResult.proceed) {
       this.logEvent({
         loop_number: this.currentLoop,
@@ -65,6 +70,7 @@ export class SupervisorService extends EventEmitter {
     // CLR (skip for continuation messages)
     if (msg.type !== 'continuation') {
       const clrOk = await this.executeClr(msg.target);
+      log.info(`[R2-CLR] ${msg.target}: ${clrOk ? 'OK' : 'FAIL'}`);
       if (!clrOk) {
         this.ruleStatus.clr = 'FAIL';
         this.emit('rule-status-change', { rule: 'clr', status: 'FAIL' });
@@ -108,6 +114,7 @@ export class SupervisorService extends EventEmitter {
 
     // ACK
     const ackOk = await this.waitForAck(msg);
+    log.info(`[R1-ACK] ${msg.id.substring(0, 8)}: ${ackOk ? 'OK' : 'FAIL'}`);
     if (!ackOk) {
       this.ruleStatus.ack = 'FAIL';
       this.emit('rule-status-change', { rule: 'ack', status: 'FAIL' });

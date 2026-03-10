@@ -22,6 +22,8 @@ let repoStatus: HTMLElement;
 let svgOverlay: SVGSVGElement;
 let rvlOverlay: HTMLElement;
 let rvlMessage: HTMLElement;
+let stopBtn: HTMLButtonElement;
+let stopBtnText: HTMLElement;
 
 // ── SVG arrow elements ──
 let arrowAiToMaker: SVGPathElement;
@@ -41,6 +43,9 @@ let state: SupervisorState = {
   maxLoops: 50,
 };
 
+// Loop state tracking for stop button (not part of SupervisorState)
+let loopState: string = 'IDLE';
+
 // ══════════════════════════════════════════════════════════════════
 // INIT
 // ══════════════════════════════════════════════════════════════════
@@ -57,6 +62,7 @@ export function initSupervisorUI(): void {
   renderLoopCounter();
   renderAllPanelStatus();
   renderArrows();
+  deriveStopButtonState();
 
   window.addEventListener('resize', () => recalcArrowPositions());
 }
@@ -67,6 +73,18 @@ function cacheDOMRefs(): void {
   dotRvl = document.querySelector('.dot-rvl')!;
   loopCounter = document.getElementById('loop-counter')!;
   repoStatus = document.getElementById('repo-status')!;
+
+  // Stop button
+  stopBtn = document.getElementById('stop-btn') as HTMLButtonElement;
+  stopBtnText = stopBtn.querySelector('.stop-button-text')!;
+  stopBtn.addEventListener('click', () => {
+    if (stopBtn.classList.contains('stop-button--working')) {
+      // Flash effect then go idle
+      stopBtn.classList.add('stop-button--flash');
+      setTimeout(() => stopBtn.classList.remove('stop-button--flash'), 300);
+      ipc.send(IPC_CHANNELS.LOOP_STOP);
+    }
+  });
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -89,8 +107,89 @@ function applyDotStatus(dot: HTMLElement, status: RuleStatus): void {
 // ══════════════════════════════════════════════════════════════════
 
 function renderLoopCounter(): void {
-  const stepChar = STEP_CIRCLES[state.currentStep] ?? `(${state.currentStep})`;
-  loopCounter.textContent = `Loop ${state.currentLoop}/${state.maxLoops} · Schritt ${stepChar}`;
+  if (state.currentLoop === 0) {
+    loopCounter.textContent = 'LOOP: 0';
+  } else {
+    const stepChar = STEP_CIRCLES[state.currentStep] ?? `(${state.currentStep})`;
+    loopCounter.textContent = `Loop ${state.currentLoop} · SCHRITT ${stepChar}`;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// 2b. STOP BUTTON — State management
+// ══════════════════════════════════════════════════════════════════
+
+// Heartbeat watchdog — detects stale/hung main process
+const HEARTBEAT_TIMEOUT = 8000; // 8s (heartbeat every 3s, so 2 missed = stale)
+let heartbeatWatchdog: ReturnType<typeof setTimeout> | null = null;
+let isStale = false;
+
+function setStopButtonState(mode: 'idle' | 'working' | 'paused' | 'stale'): void {
+  stopBtn.classList.remove(
+    'stop-button--idle', 'stop-button--working',
+    'stop-button--paused', 'stop-button--stale',
+  );
+  stopBtn.classList.add(`stop-button--${mode}`);
+
+  if (mode === 'idle') {
+    stopBtn.disabled = true;
+    stopBtnText.textContent = 'STOP';
+  } else if (mode === 'working') {
+    stopBtn.disabled = false;
+    stopBtnText.textContent = 'STOP';
+  } else if (mode === 'paused') {
+    stopBtn.disabled = true;
+    stopBtnText.textContent = 'PAUSED';
+  } else if (mode === 'stale') {
+    stopBtn.disabled = false;
+    stopBtnText.textContent = 'STALE';
+  }
+}
+
+function deriveStopButtonState(): void {
+  const activeStates = ['PLANNING', 'EXECUTING', 'CHECKING', 'ANALYZING'];
+  const isLoopActive = state.currentLoop > 0 && activeStates.includes(loopState);
+
+  if (isStale && isLoopActive) {
+    setStopButtonState('stale');
+  } else if (isLoopActive) {
+    setStopButtonState('working');
+  } else if (loopState === 'PAUSED') {
+    setStopButtonState('paused');
+  } else {
+    setStopButtonState('idle');
+    resetHeartbeatWatchdog();
+  }
+}
+
+function resetHeartbeatWatchdog(): void {
+  isStale = false;
+  if (heartbeatWatchdog) clearTimeout(heartbeatWatchdog);
+  heartbeatWatchdog = null;
+}
+
+function startHeartbeatWatchdog(): void {
+  isStale = false;
+  if (heartbeatWatchdog) clearTimeout(heartbeatWatchdog);
+  heartbeatWatchdog = setTimeout(() => {
+    isStale = true;
+    deriveStopButtonState();
+  }, HEARTBEAT_TIMEOUT);
+}
+
+function onHeartbeat(heartbeatLoopState: string): void {
+  loopState = heartbeatLoopState;
+  isStale = false;
+
+  const activeStates = ['PLANNING', 'EXECUTING', 'CHECKING', 'ANALYZING'];
+  if (activeStates.includes(loopState)) {
+    // Restart watchdog — expect next heartbeat within timeout
+    startHeartbeatWatchdog();
+    deriveStopButtonState();
+  } else {
+    resetHeartbeatWatchdog();
+    deriveStopButtonState();
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -369,6 +468,7 @@ function bindIPC(): void {
     renderLoopCounter();
     renderAllPanelStatus();
     renderArrows();
+    deriveStopButtonState();
   });
 
   // panel:status-update → Single panel change
@@ -377,6 +477,7 @@ function bindIPC(): void {
     state.panelStatus[d.panel] = d.status;
     renderPanelStatus(d.panel, d.waitingOn);
     renderArrows();
+    deriveStopButtonState();
   });
 
   // supervisor:rvl → RvL wait / resume → Ampel
@@ -395,13 +496,40 @@ function bindIPC(): void {
     }
   });
 
-  // loop:step → Loop counter
+  // loop:step → Loop counter + loop state
   ipc.on(IPC_CHANNELS.LOOP_STEP, (...args: unknown[]) => {
-    const d = args[0] as { loop: number; step: number; maxLoops?: number };
+    const d = args[0] as { loop: number; step: number; maxLoops?: number; loopState?: string };
     state.currentLoop = d.loop;
     state.currentStep = d.step;
     if (d.maxLoops != null) state.maxLoops = d.maxLoops;
+    if (d.loopState != null) loopState = d.loopState;
     renderLoopCounter();
+    // Start watchdog when loop becomes active
+    const activeStates = ['PLANNING', 'EXECUTING', 'CHECKING', 'ANALYZING'];
+    if (activeStates.includes(loopState)) {
+      startHeartbeatWatchdog();
+    }
+    deriveStopButtonState();
+  });
+
+  // loop:heartbeat → Prove main process is alive
+  ipc.on(IPC_CHANNELS.LOOP_HEARTBEAT, (...args: unknown[]) => {
+    const d = args[0] as { loopState: string; loop: number; step: number };
+    onHeartbeat(d.loopState);
+  });
+
+  // loop:complete → Reset stop button
+  ipc.on(IPC_CHANNELS.LOOP_COMPLETE, () => {
+    loopState = 'COMPLETE';
+    resetHeartbeatWatchdog();
+    deriveStopButtonState();
+  });
+
+  // loop:abort → Reset stop button
+  ipc.on(IPC_CHANNELS.LOOP_ABORT, () => {
+    loopState = 'IDLE';
+    resetHeartbeatWatchdog();
+    deriveStopButtonState();
   });
 
   // repo:status → Repo label

@@ -1,5 +1,5 @@
 import { ConversationMessage, MakerOutput, VerificationReport } from '../shared/types';
-import { ClaudeAPI, ClaudeResponse } from './claude-api';
+import { AIProvider, AIResponse } from './ai-provider';
 
 interface PlanStep {
   title: string;
@@ -16,10 +16,10 @@ interface CheckerAnalysis {
 
 export class ConversationManager {
   private history: ConversationMessage[] = [];
-  private claudeApi: ClaudeAPI;
+  private aiProvider: AIProvider;
 
-  constructor(claudeApi: ClaudeAPI) {
-    this.claudeApi = claudeApi;
+  constructor(aiProvider: AIProvider) {
+    this.aiProvider = aiProvider;
   }
 
   // ── 1. addMessage ───────────────────────────────────────────────────
@@ -35,17 +35,48 @@ export class ConversationManager {
   async processUserIdea(idea: string): Promise<PlanStep[]> {
     this.addMessage('user', idea, 'user_idea');
 
-    const prompt = `Zerlege folgende Idee in nummerierte Schritte: ${idea}. Antworte in JSON: { "steps": [{ "title": "", "makerPrompt": "", "expectedOutcome": "" }] }`;
+    const systemPrompt =
+      'Du bist ein Planungs-Assistent im TRIAGE Maker-Checker-System. ' +
+      'Deine Aufgabe: Zerlege die Idee des Users in konkrete, ausfuehrbare Schritte. ' +
+      'WICHTIG: Das makerPrompt Feld muss NUR ausfuehrbare Shell-Befehle enthalten. ' +
+      'Keine natuerliche Sprache, keine Erklaerungen. Nur Befehle die bash/zsh direkt ausfuehren kann. ' +
+      'Beispiele fuer makerPrompt:\n' +
+      '  - "mkdir -p src && cat > src/index.ts << \'EOF\'\\nconsole.log(\"hello\");\\nEOF"\n' +
+      '  - "echo \\"Hallo Welt\\" > hello.txt"\n' +
+      '  - "cat > datei.ts << \'EOF\'\\nexport const x = 1;\\nEOF"\n' +
+      'Verkette mehrere Befehle mit && wenn noetig. ' +
+      'Antworte NUR mit validem JSON, kein anderer Text. Format:\n' +
+      '{ "steps": [{ "title": "Kurztitel", "makerPrompt": "shell-befehl1 && shell-befehl2", "expectedOutcome": "Was nach dem Schritt existieren/geaendert sein soll" }] }';
 
-    const response: ClaudeResponse = await this.claudeApi.sendMessage(
+    const prompt = `Zerlege diese Idee in Schritte: ${idea}`;
+
+    const response: AIResponse = await this.aiProvider.sendMessage(
       this.history,
       prompt,
       'user_idea',
+      systemPrompt,
     );
 
     this.addMessage('assistant', response.response, 'ai_analysis');
 
-    const steps: PlanStep[] = (response.parsed?.steps as PlanStep[] | undefined) ?? [];
+    // Parse steps from response
+    let steps: PlanStep[] = (response.parsed?.steps as PlanStep[] | undefined) ?? [];
+
+    // Fallback: try to extract JSON from raw response if parsed is null
+    if (steps.length === 0 && response.response) {
+      const jsonMatch = response.response.match(/\{[\s\S]*"steps"[\s\S]*\}/);
+      if (jsonMatch) {
+        try {
+          const extracted = JSON.parse(jsonMatch[0]);
+          if (Array.isArray(extracted.steps)) {
+            steps = extracted.steps;
+          }
+        } catch {
+          // Could not parse fallback
+        }
+      }
+    }
+
     return steps;
   }
 
@@ -76,7 +107,7 @@ export class ConversationManager {
 
     this.addMessage('user', md, 'checker_report');
 
-    const response: ClaudeResponse = await this.claudeApi.sendMessage(
+    const response: AIResponse = await this.aiProvider.sendMessage(
       this.history,
       `Analysiere diesen Report:\n${md}`,
       'checker_report',
@@ -206,7 +237,7 @@ export class ConversationManager {
       'Antworte nur in JSON: { "prompt1": "...", "prompt2": "..." }\n\n' +
       'Originaler Prompt:\n' + originalPrompt;
 
-    const response: ClaudeResponse = await this.claudeApi.sendMessage(
+    const response: AIResponse = await this.aiProvider.sendMessage(
       [], // empty history (R4 cleared)
       splitInstruction,
       'system',

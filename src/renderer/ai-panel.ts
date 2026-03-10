@@ -40,6 +40,7 @@ const SLASH_COMMANDS: Record<string, SlashDef> = {
   '/audit':       { channel: IPC_CHANNELS.AI_SEND, payload: { command: 'audit' } },
   '/test smoke':  { channel: IPC_CHANNELS.AI_SEND, payload: { command: 'test', variant: 'smoke' } },
   '/test stress': { channel: IPC_CHANNELS.AI_SEND, payload: { command: 'test', variant: 'stress' } },
+  '/logs':        { channel: IPC_CHANNELS.OPEN_LOGS },
 };
 
 // Sorted longest-first so "/test smoke" matches before a hypothetical "/test"
@@ -53,6 +54,7 @@ export class AIPanel {
   private messages: ConversationMessage[] = [];
   private streamingEl: HTMLElement | null = null;
   private streamingContent = '';
+  private queueBarEl: HTMLElement;
 
   constructor(containerId: string) {
     const panel = document.getElementById(containerId);
@@ -69,14 +71,19 @@ export class AIPanel {
     this.messagesEl.className = 'ai-messages';
     content.appendChild(this.messagesEl);
 
+    // Queue bar (step progress)
+    this.queueBarEl = document.createElement('div');
+    this.queueBarEl.className = 'ai-queue-bar hidden';
+    content.appendChild(this.queueBarEl);
+
     // Input bar
     const inputBar = document.createElement('div');
     inputBar.className = 'ai-input-bar';
 
     this.inputEl = document.createElement('textarea');
     this.inputEl.className = 'ai-input';
-    this.inputEl.placeholder = 'Message or /command...';
-    this.inputEl.rows = 1;
+    this.inputEl.placeholder = 'Idee eingeben oder /connect /pfad...';
+    this.inputEl.rows = 2;
 
     const sendBtn = document.createElement('button');
     sendBtn.className = 'ai-send-btn';
@@ -174,6 +181,7 @@ export class AIPanel {
   private handleSend(): void {
     const text = this.inputEl.value.trim();
     if (!text) return;
+    console.log('[TRIAGE] User input:', text);
 
     this.inputEl.value = '';
     this.inputEl.style.height = 'auto';
@@ -237,11 +245,6 @@ export class AIPanel {
     contentEl.innerHTML = this.renderMarkdown(msg.content);
     el.appendChild(contentEl);
 
-    // "Send to Maker" for AI responses
-    if (msg.role === 'assistant' && (msg.type === 'ai_analysis' || msg.type === 'maker_prompt')) {
-      el.appendChild(this.createSendToMakerBtn(msg.content));
-    }
-
     this.messagesEl.appendChild(el);
     this.scrollToBottom();
   }
@@ -253,23 +256,6 @@ export class AIPanel {
     badge.style.backgroundColor = BADGE_COLORS[type] || '#8a8078';
     badge.style.color = '#1a1714';
     return badge;
-  }
-
-  private createSendToMakerBtn(content: string): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.className = 'ai-send-to-maker';
-    btn.textContent = 'SEND TO MAKER';
-    btn.addEventListener('click', () => {
-      ipc.send(IPC_CHANNELS.PANEL_SEND, {
-        source: 'ai',
-        target: 'maker',
-        payload: content,
-        type: 'prompt',
-      });
-      btn.textContent = 'SENT';
-      btn.disabled = true;
-    });
-    return btn;
   }
 
   // ── Streaming ───────────────────────────────────────────────────
@@ -302,10 +288,6 @@ export class AIPanel {
 
     this.streamingEl.classList.remove('ai-message--streaming');
 
-    if (type === 'ai_analysis' || type === 'maker_prompt') {
-      this.streamingEl.appendChild(this.createSendToMakerBtn(this.streamingContent));
-    }
-
     this.messages.push({
       role: 'assistant',
       content: this.streamingContent,
@@ -315,6 +297,47 @@ export class AIPanel {
 
     this.streamingEl = null;
     this.streamingContent = '';
+  }
+
+  // ── Queue Bar ───────────────────────────────────────────────────
+
+  updateQueueBar(currentStep: number, totalSteps: number): void {
+    if (totalSteps <= 0) {
+      this.queueBarEl.classList.add('hidden');
+      return;
+    }
+
+    this.queueBarEl.classList.remove('hidden');
+    this.queueBarEl.innerHTML = '';
+
+    const label = document.createElement('span');
+    label.className = 'queue-label';
+    const remaining = totalSteps - currentStep - 1;
+    label.textContent = remaining > 0
+      ? `Warteschlange: ${remaining} Schritt${remaining > 1 ? 'e' : ''} verbleibend`
+      : 'Letzter Schritt';
+    this.queueBarEl.appendChild(label);
+
+    const dots = document.createElement('span');
+    dots.className = 'queue-dots';
+    for (let i = 0; i < totalSteps; i++) {
+      const dot = document.createElement('span');
+      dot.className = 'queue-dot';
+      if (i < currentStep) {
+        dot.classList.add('queue-dot--done');
+      } else if (i === currentStep) {
+        dot.classList.add('queue-dot--active');
+      } else {
+        dot.classList.add('queue-dot--pending');
+      }
+      dot.title = `Schritt ${i + 1}`;
+      dots.appendChild(dot);
+    }
+    this.queueBarEl.appendChild(dots);
+  }
+
+  hideQueueBar(): void {
+    this.queueBarEl.classList.add('hidden');
   }
 
   // ── Helpers ─────────────────────────────────────────────────────

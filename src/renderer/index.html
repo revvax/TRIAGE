@@ -4,9 +4,87 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TRIAGE</title>
+  <link rel="stylesheet" href="xterm.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <!-- Startup Dialog -->
+  <div id="startup-overlay">
+    <div class="startup-dialog startup-dialog--wide">
+      <div class="startup-title">TRIAGE</div>
+      <div class="startup-subtitle">Triple Automated Guarded Execution</div>
+
+      <!-- Provider Selection -->
+      <div class="provider-section">
+        <div class="provider-tiles">
+          <button class="provider-tile provider-tile--active" data-provider="anthropic">
+            <span class="provider-tile-name">Anthropic</span>
+            <span class="provider-tile-sub">Claude</span>
+          </button>
+          <button class="provider-tile" data-provider="openai">
+            <span class="provider-tile-name">OpenAI</span>
+            <span class="provider-tile-sub">ChatGPT</span>
+          </button>
+          <button class="provider-tile" data-provider="custom">
+            <span class="provider-tile-name">Andere</span>
+            <span class="provider-tile-sub">Custom</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Provider-specific fields -->
+      <div id="provider-fields">
+        <!-- Anthropic (default) -->
+        <div class="provider-form" data-provider-form="anthropic">
+          <div class="startup-field">
+            <label for="startup-api-key">Anthropic API Key</label>
+            <input type="password" id="startup-api-key" placeholder="sk-ant-..." />
+            <div class="startup-field-hint">Erhaeltlich unter console.anthropic.com</div>
+            <div class="startup-field-error hidden" id="error-api-key"></div>
+          </div>
+        </div>
+
+        <!-- OpenAI -->
+        <div class="provider-form hidden" data-provider-form="openai">
+          <div class="startup-field">
+            <label for="startup-openai-key">OpenAI API Key</label>
+            <input type="password" id="startup-openai-key" placeholder="sk-..." />
+            <div class="startup-field-hint">Erhaeltlich unter platform.openai.com</div>
+            <div class="startup-field-error hidden" id="error-openai-key"></div>
+          </div>
+        </div>
+
+        <!-- Custom -->
+        <div class="provider-form hidden" data-provider-form="custom">
+          <div class="startup-field">
+            <label for="startup-custom-endpoint">API Endpoint URL</label>
+            <input type="text" id="startup-custom-endpoint" placeholder="https://api.example.com/v1/chat/completions" />
+            <div class="startup-field-error hidden" id="error-custom-endpoint"></div>
+          </div>
+          <div class="startup-field">
+            <label for="startup-custom-key">API Key</label>
+            <input type="password" id="startup-custom-key" placeholder="API Key" />
+            <div class="startup-field-error hidden" id="error-custom-key"></div>
+          </div>
+          <div class="startup-field">
+            <label for="startup-custom-model">Model Name</label>
+            <input type="text" id="startup-custom-model" placeholder="model-name" />
+          </div>
+          <div class="startup-field-hint">Kompatibel mit OpenAI-kompatiblen APIs (z.B. Ollama, LM Studio, Mistral)</div>
+        </div>
+      </div>
+
+      <!-- Repo Path -->
+      <div class="startup-field">
+        <label for="startup-repo-path">Repo-Pfad</label>
+        <input type="text" id="startup-repo-path" placeholder="/pfad/zum/repo" />
+        <div class="startup-field-error hidden" id="error-repo-path"></div>
+      </div>
+
+      <button id="startup-connect-btn"><span class="btn-spinner hidden" id="connect-spinner"></span><span id="connect-btn-text">VERBINDEN</span></button>
+    </div>
+  </div>
+
   <div id="supervisor-bar">
     <div class="supervisor-left">
       <span class="rule-indicator">
@@ -22,18 +100,21 @@
         <span class="label">RvL</span>
       </span>
     </div>
-    <span id="repo-status">REPO: –</span>
+    <span id="repo-status">REPO: &ndash;</span>
     <span id="loop-counter">LOOP: 0</span>
+    <button id="stop-btn" class="stop-button stop-button--idle" title="Alle Prozesse stoppen" disabled>
+      <span class="stop-button-text">STOP</span>
+    </button>
   </div>
 
   <div id="panels-container">
     <div id="panel-ai" class="panel">
-      <div class="panel-header">CLAUDE AI &middot; ORCHESTRATOR</div>
+      <div class="panel-header">AI &middot; ORCHESTRATOR</div>
       <div class="panel-content"></div>
     </div>
     <div class="panel-divider"></div>
     <div id="panel-maker" class="panel">
-      <div class="panel-header">MAKER &middot; CLAUDE CODE</div>
+      <div class="panel-header">MAKER &middot; TERMINAL</div>
       <div class="panel-content"></div>
     </div>
     <div class="panel-divider"></div>

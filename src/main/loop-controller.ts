@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import log from 'electron-log';
 import {
   LoopState,
   MakerOutput,
@@ -51,6 +52,9 @@ export class LoopController extends EventEmitter {
   private checkerResults: CheckerOutput[] = [];
   private currentMakerOutput: MakerOutput | null = null;
 
+  // Checking phase watchdog — prevents infinite hang if checker results are lost
+  private checkingWatchdog?: ReturnType<typeof setTimeout>;
+
   // Pause support
   private savedState: LoopState | null = null;
 
@@ -61,6 +65,9 @@ export class LoopController extends EventEmitter {
   private splitDepth: Map<number, number> = new Map();
 
   private loopCounter: number = 0;
+
+  // Problem 4: Prompt queue with CHECKER APPROVE
+  private waitingForApprove: boolean = false;
 
   constructor(
     bus: MessageBus,
@@ -78,6 +85,7 @@ export class LoopController extends EventEmitter {
   // ── ① startLoop ────────────────────────────────────────────────────
 
   async startLoop(idea: string): Promise<void> {
+    log.info('[TRIAGE] Step 2: Starting loop with idea:', idea);
     if (this.state !== 'IDLE') {
       this.emit('error', { type: 'invalid-state', details: `Cannot start loop in state ${this.state}` });
       return;
@@ -117,7 +125,10 @@ export class LoopController extends EventEmitter {
         steps: this.steps,
       });
 
-      this.executeStep();
+      this.executeStep().catch((err) => {
+        log.error('[LOOP] Initial executeStep error:', err);
+        this.handleFailure('initial-step-error', String(err));
+      });
     } catch (err) {
       this.setState('ERROR');
       this.emit('error', {
@@ -204,7 +215,10 @@ export class LoopController extends EventEmitter {
 
     // f) Resume execution
     this.setState('EXECUTING');
-    this.executeStep();
+    this.executeStep().catch((err) => {
+      log.error('[LOOP] Split executeStep error:', err);
+      this.handleFailure('split-step-error', String(err));
+    });
   }
 
   // ── ② executeStep ──────────────────────────────────────────────────
@@ -220,6 +234,7 @@ export class LoopController extends EventEmitter {
     }
 
     const step = this.steps[this.currentStepIndex];
+    log.info(`[TRIAGE] Step 4: Executing step ${this.currentStepIndex + 1}/${this.steps.length}: ${step.title}`);
     this.setState('EXECUTING');
     this.supervisor.setLoop(this.loopCounter, this.currentStepIndex + 1);
 
@@ -235,8 +250,10 @@ export class LoopController extends EventEmitter {
       step,
     });
 
+    log.info('[TRIAGE] Step 5: Sending to Maker:', step.makerPrompt.substring(0, 100));
     const result = await this.bus.send('ai', 'maker', step.makerPrompt, 'prompt');
     if (!result.success) {
+      log.info('[TRIAGE] Step 5 FAILED:', result.reason);
       this.handleFailure('send-failed', `Maker send failed: ${result.reason}`);
     }
     // Result arrives via 'command-result' event → onMakerResult
@@ -246,9 +263,11 @@ export class LoopController extends EventEmitter {
 
   private async onMakerResult(makerOutput: MakerOutput): Promise<void> {
     if (this.state !== 'EXECUTING') return;
+    log.info(`[TRIAGE] Step 8: Maker output received (exit ${makerOutput.exitCode}):`, makerOutput.summary.substring(0, 100));
 
     this.currentMakerOutput = makerOutput;
     this.setState('CHECKING');
+    this.startCheckingWatchdog();
 
     // Generate checker commands from maker output
     const commands = CheckerCommandFactory.generateChecks(makerOutput);
@@ -293,17 +312,53 @@ export class LoopController extends EventEmitter {
 
   private async onCheckerResult(result: CheckerOutput): Promise<void> {
     if (this.state !== 'CHECKING') return;
+    log.info(`[TRIAGE] Step 11: Checker result: ${result.pass ? 'PASS' : 'FAIL'} — ${result.command}`);
 
     this.checkerResults.push(result);
     this.pendingCheckerCommands--;
 
     if (this.pendingCheckerCommands <= 0) {
-      this.onAllCheckersDone();
+      this.onAllCheckersDone().catch((err) => {
+        log.error('[LOOP] onAllCheckersDone error:', err);
+        this.handleFailure('checker-done-error', String(err));
+      });
     }
   }
 
+  private clearCheckingWatchdog(): void {
+    if (this.checkingWatchdog) {
+      clearTimeout(this.checkingWatchdog);
+      this.checkingWatchdog = undefined;
+    }
+  }
+
+  private startCheckingWatchdog(): void {
+    this.clearCheckingWatchdog();
+    // Watchdog: if CHECKING state lasts longer than checker command timeout + buffer,
+    // force completion to prevent infinite hangs
+    const watchdogTimeout = TIMEOUTS.COMMAND + 30000; // 2.5 min
+    this.checkingWatchdog = setTimeout(() => {
+      if (this.state === 'CHECKING' && this.pendingCheckerCommands > 0) {
+        log.error(`[LOOP] Checking watchdog fired! ${this.pendingCheckerCommands} checker commands still pending after ${watchdogTimeout}ms`);
+        this.emit('checking-timeout', {
+          loop: this.currentLoop,
+          stepIndex: this.currentStepIndex,
+          pendingCommands: this.pendingCheckerCommands,
+        });
+        // Force all pending to fail
+        this.pendingCheckerCommands = 0;
+        this.onAllCheckersDone().catch((err) => {
+          log.error('[LOOP] Watchdog onAllCheckersDone error:', err);
+          this.handleFailure('watchdog-error', String(err));
+        });
+      }
+    }, watchdogTimeout);
+  }
+
   private async onAllCheckersDone(): Promise<void> {
+    this.clearCheckingWatchdog();
     const report = this.generateReport();
+    log.info(`[TRIAGE] Step 12: All checkers done, report: ${report.status} — ${report.summary}`);
 
     // R6: Intercept FAIL/PARTIAL before sending to AI
     if (report.status === 'FAIL' || report.status === 'PARTIAL') {
@@ -317,23 +372,46 @@ export class LoopController extends EventEmitter {
       this.r6RetryCount = 0;
     }
 
-    this.setState('ANALYZING');
+    // CHECKER APPROVE: PASS means this step is done. No AI analysis needed.
+    this.emit('checker-approve', {
+      loop: this.currentLoop,
+      stepIndex: this.currentStepIndex,
+      totalSteps: this.steps.length,
+      report,
+    });
 
-    const reportJson = JSON.stringify(report);
-    const sendResult = await this.bus.send('checker', 'ai', reportJson, 'report');
-
-    if (!sendResult.success) {
-      this.handleFailure('report-send-failed', `Report send failed: ${sendResult.reason}`);
-      return;
+    // Check: Is this the last step?
+    if (this.currentStepIndex >= this.steps.length - 1) {
+      // All steps PASS → LOOP COMPLETE
+      this.setState('COMPLETE');
+      this.emit('loop-complete', {
+        loop: this.currentLoop,
+        totalSteps: this.steps.length,
+        message: 'CHECKER APPROVE — Alle Schritte erfolgreich',
+      });
+      return; // STOP. Nothing more to send.
     }
 
-    // AI analysis comes via conversation manager
-    try {
-      const analysis = await this.conversation.processCheckerReport(report);
-      this.onAnalysisResult(analysis);
-    } catch (err) {
-      this.handleFailure('analysis-failed', err instanceof Error ? err.message : String(err));
-    }
+    // More steps remaining → advance to next step after delay
+    this.currentStepIndex++;
+    this.retryCount = 0;
+    this.waitingForApprove = false;
+
+    this.emit('step-approved', {
+      loop: this.currentLoop,
+      completedStep: this.currentStepIndex - 1,
+      nextStep: this.currentStepIndex,
+      totalSteps: this.steps.length,
+    });
+
+    // Short pause between steps for readability
+    await new Promise<void>((resolve) => setTimeout(resolve, TIMEOUTS.STEP_DELAY));
+
+    log.info(`[LOOP] Queue advancing: starting step ${this.currentStepIndex + 1}/${this.steps.length}`);
+    this.executeStep().catch((err) => {
+      log.error('[LOOP] executeStep error after step advance:', err);
+      this.handleFailure('step-advance-error', String(err));
+    });
   }
 
   // ── R6: handleCheckerFail ─────────────────────────────────────────
@@ -384,82 +462,9 @@ export class LoopController extends EventEmitter {
     // On next checker pass: deactivateR6 is called below in onAllCheckersDone (report.status === 'PASS')
   }
 
-  // ── ⑤ onAnalysisResult ────────────────────────────────────────────
-
-  private onAnalysisResult(analysis: {
-    status: string;
-    nextAction: string;
-    makerPrompt: string;
-    analysis: string;
-  }): void {
-    if (this.state !== 'ANALYZING') return;
-
-    this.emit('analysis-complete', {
-      loop: this.currentLoop,
-      stepIndex: this.currentStepIndex,
-      analysis,
-    });
-
-    switch (analysis.nextAction) {
-      case 'NEXT_STEP':
-      case 'COMPLETE':
-        // PASS — advance to next step
-        this.currentStepIndex++;
-        this.retryCount = 0;
-        this.executeStep();
-        break;
-
-      case 'CORRECTION':
-        this.handleCorrection(analysis.makerPrompt);
-        break;
-
-      case 'ABORT':
-        this.setState('ERROR');
-        this.emit('loop-aborted', {
-          loop: this.currentLoop,
-          stepIndex: this.currentStepIndex,
-          reason: analysis.analysis,
-        });
-        break;
-
-      default:
-        // Treat unknown as pass
-        this.currentStepIndex++;
-        this.retryCount = 0;
-        this.executeStep();
-        break;
-    }
-  }
-
-  // ── handleCorrection ───────────────────────────────────────────────
-
-  private handleCorrection(correctedPrompt: string): void {
-    this.retryCount++;
-
-    if (this.retryCount > LIMITS.MAX_RETRIES_PER_STEP) {
-      this.setState('ERROR');
-      this.emit('max-retries-exceeded', {
-        loop: this.currentLoop,
-        stepIndex: this.currentStepIndex,
-        retries: this.retryCount,
-      });
-      return;
-    }
-
-    this.emit('correction', {
-      loop: this.currentLoop,
-      stepIndex: this.currentStepIndex,
-      retryCount: this.retryCount,
-      correctedPrompt,
-    });
-
-    // Update the current step's prompt and re-execute
-    this.steps[this.currentStepIndex] = {
-      ...this.steps[this.currentStepIndex],
-      makerPrompt: correctedPrompt,
-    };
-    this.executeStep();
-  }
+  // ── ⑤ onAnalysisResult — REMOVED ────────────────────────────────
+  // CHECKER PASS now directly advances steps without AI re-analysis.
+  // AI analysis is no longer called after checker reports.
 
   // ── handleFailure ──────────────────────────────────────────────────
 
@@ -487,7 +492,9 @@ export class LoopController extends EventEmitter {
     // Retry after STEP_DELAY
     setTimeout(() => {
       if (this.state === 'ERROR' || this.state === 'PAUSED') return;
-      this.executeStep();
+      this.executeStep().catch((err) => {
+        log.error('[LOOP] executeStep retry error:', err);
+      });
     }, TIMEOUTS.STEP_DELAY);
   }
 
@@ -521,7 +528,10 @@ export class LoopController extends EventEmitter {
 
     // If we were executing, re-trigger the current step
     if (resumeTo === 'EXECUTING') {
-      this.executeStep();
+      this.executeStep().catch((err) => {
+        log.error('[LOOP] Resume executeStep error:', err);
+        this.handleFailure('resume-step-error', String(err));
+      });
     }
   }
 
@@ -529,12 +539,14 @@ export class LoopController extends EventEmitter {
     if (this.state === 'IDLE' || this.state === 'COMPLETE') return;
 
     const prevState = this.state;
+    this.clearCheckingWatchdog();
     this.setState('IDLE');
     this.savedState = null;
     this.steps = [];
     this.pendingCheckerCommands = 0;
     this.checkerResults = [];
     this.currentMakerOutput = null;
+    this.waitingForApprove = false;
 
     this.emit('aborted', {
       loop: this.currentLoop,
@@ -543,6 +555,15 @@ export class LoopController extends EventEmitter {
     });
 
     this.currentLoop = null;
+  }
+
+  // ── destroy — Listener-Cleanup bei Neustart ─────────────────────
+
+  destroy(): void {
+    this.clearCheckingWatchdog();
+    this.supervisor.removeAllListeners('r4-clear-ai');
+    this.bus.removeAllListeners('command-result');
+    this.removeAllListeners();
   }
 
   // ── getState ───────────────────────────────────────────────────────
@@ -560,6 +581,13 @@ export class LoopController extends EventEmitter {
   // ── setupListeners ─────────────────────────────────────────────────
 
   private setupListeners(): void {
+    // R4: Supervisor fordert AI-Kontext-Clearing an → ausfuehren + bestaetigen
+    this.supervisor.on('r4-clear-ai', () => {
+      log.info('[TRIAGE] R4: Clearing AI conversation context');
+      this.conversation.resetConversation();
+      this.supervisor.emit('r4-cleared:ai');
+    });
+
     this.bus.on('command-result', (event: {
       messageId: string;
       target: string;
@@ -567,12 +595,48 @@ export class LoopController extends EventEmitter {
       exitCode: number;
       error?: string;
     }) => {
-      if (!event.parsed) return;
-
+      // FIX: Handle null parsed results instead of silently dropping them.
+      // A null parsed result means the command timed out or the terminal crashed.
+      // Dropping it causes pendingCheckerCommands to never reach 0 → infinite hang.
       if (event.target === 'maker' && this.state === 'EXECUTING') {
-        this.onMakerResult(event.parsed as MakerOutput);
+        if (!event.parsed) {
+          log.error(`[LOOP] Maker command failed (parsed=null, exit=${event.exitCode}, error=${event.error})`);
+          const fallback: MakerOutput = {
+            files_created: [],
+            files_changed: [],
+            commands_run: [],
+            errors: [event.error || `Command failed with exit ${event.exitCode}`],
+            summary: event.error || 'Maker command failed or timed out',
+            exitCode: event.exitCode,
+            rawOutput: '',
+          };
+          this.onMakerResult(fallback).catch((err) => {
+            log.error('[LOOP] onMakerResult error:', err);
+            this.handleFailure('maker-result-error', String(err));
+          });
+          return;
+        }
+        this.onMakerResult(event.parsed as MakerOutput).catch((err) => {
+          log.error('[LOOP] onMakerResult error:', err);
+          this.handleFailure('maker-result-error', String(err));
+        });
       } else if (event.target === 'checker' && this.state === 'CHECKING') {
-        this.onCheckerResult(event.parsed as CheckerOutput);
+        if (!event.parsed) {
+          log.error(`[LOOP] Checker command failed (parsed=null, exit=${event.exitCode}, error=${event.error})`);
+          const fallback: CheckerOutput = {
+            command: 'unknown',
+            stdout: event.error || `Command failed with exit ${event.exitCode}`,
+            exitCode: event.exitCode,
+            pass: false,
+          };
+          this.onCheckerResult(fallback).catch((err) => {
+            log.error('[LOOP] onCheckerResult error:', err);
+          });
+          return;
+        }
+        this.onCheckerResult(event.parsed as CheckerOutput).catch((err) => {
+          log.error('[LOOP] onCheckerResult error:', err);
+        });
       }
     });
   }
@@ -611,6 +675,7 @@ export class LoopController extends EventEmitter {
   private setState(newState: LoopState): void {
     const prev = this.state;
     this.state = newState;
+    log.info(`[LOOP] ${prev} → ${newState}`);
     this.emit('state-change', { from: prev, to: newState });
   }
 }

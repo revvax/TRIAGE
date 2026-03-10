@@ -1,10 +1,13 @@
 import { execSync } from 'child_process';
 import Store from 'electron-store';
-import { net } from 'electron';
+import { AIProvider, AIProviderConfig } from './ai-provider';
 
 interface AuthState {
   apiKey: string | null;
-  claudeCliAuth: boolean;
+  provider: AIProviderConfig['provider'] | null;
+  endpoint: string | null;
+  model: string | null;
+  makerCliAuth: boolean;
   sessionValid: boolean;
   lastCheck: number;
 }
@@ -17,65 +20,77 @@ interface HealthStatus {
 
 export class AuthManager {
   private apiKey: string | null = null;
+  private provider: AIProviderConfig['provider'] = 'anthropic';
+  private endpoint: string | null = null;
+  private model: string | null = null;
   private store: Store;
   private healthInterval: ReturnType<typeof setInterval> | null = null;
   private lastCheck: number = 0;
-  private claudeCliAuth: boolean = false;
+  private makerCliAuth: boolean = false;
 
   constructor(store: Store) {
     this.store = store;
     const stored = this.store.get('apiKey') as string | undefined;
+    const storedProvider = this.store.get('provider') as AIProviderConfig['provider'] | undefined;
+    const storedEndpoint = this.store.get('endpoint') as string | undefined;
+    const storedModel = this.store.get('model') as string | undefined;
+
     if (stored) {
       this.apiKey = stored;
       process.env.ANTHROPIC_API_KEY = stored;
     }
+    if (storedProvider) this.provider = storedProvider;
+    if (storedEndpoint) this.endpoint = storedEndpoint;
+    if (storedModel) this.model = storedModel;
   }
 
-  async setApiKey(key: string): Promise<boolean> {
-    try {
-      const valid = await this.validateApiKey(key);
-      if (!valid) return false;
+  storeRepoPath(repoPath: string): void {
+    this.store.set('repoPath', repoPath);
+  }
 
-      this.store.set('apiKey', key);
-      this.apiKey = key;
-      process.env.ANTHROPIC_API_KEY = key;
-      return true;
-    } catch {
-      return false;
+  getRepoPath(): string {
+    return (this.store.get('repoPath') as string | undefined) ?? '';
+  }
+
+  storeProviderConfig(config: AIProviderConfig): void {
+    this.apiKey = config.apiKey;
+    this.provider = config.provider;
+    this.endpoint = config.endpoint ?? null;
+    this.model = config.model ?? null;
+
+    this.store.set('apiKey', config.apiKey);
+    this.store.set('provider', config.provider);
+    if (config.endpoint) {
+      this.store.set('endpoint', config.endpoint);
+    } else {
+      this.store.delete('endpoint');
+    }
+    if (config.model) {
+      this.store.set('model', config.model);
+    } else {
+      this.store.delete('model');
+    }
+
+    // Set env var for terminal processes
+    if (config.provider === 'anthropic') {
+      process.env.ANTHROPIC_API_KEY = config.apiKey;
+    } else if (config.provider === 'openai') {
+      process.env.OPENAI_API_KEY = config.apiKey;
     }
   }
 
-  private validateApiKey(key: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      const body = JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'ping' }],
-      });
-
-      const request = net.request({
-        method: 'POST',
-        url: 'https://api.anthropic.com/v1/messages',
-      });
-
-      request.setHeader('Content-Type', 'application/json');
-      request.setHeader('x-api-key', key);
-      request.setHeader('anthropic-version', '2023-06-01');
-
-      request.on('response', (response) => {
-        resolve(response.statusCode >= 200 && response.statusCode < 300);
-      });
-
-      request.on('error', () => {
-        resolve(false);
-      });
-
-      request.write(body);
-      request.end();
-    });
+  async validateProviderConfig(config: AIProviderConfig): Promise<{ valid: boolean; error?: string }> {
+    const provider = new AIProvider(config);
+    return provider.validateKey();
   }
 
-  checkClaudeCli(): { installed: boolean; authenticated: boolean } {
+  storeApiKey(key: string): void {
+    this.store.set('apiKey', key);
+    this.apiKey = key;
+    process.env.ANTHROPIC_API_KEY = key;
+  }
+
+  checkMakerCli(): { installed: boolean; authenticated: boolean } {
     let installed = false;
     let authenticated = false;
 
@@ -98,17 +113,32 @@ export class AuthManager {
   }
 
   getTerminalEnv(): NodeJS.ProcessEnv {
-    return {
-      ...process.env,
-      ANTHROPIC_API_KEY: this.apiKey ?? undefined,
-    };
+    const env: NodeJS.ProcessEnv = { ...process.env };
+
+    if (this.provider === 'anthropic' && this.apiKey) {
+      env.ANTHROPIC_API_KEY = this.apiKey;
+    } else if (this.provider === 'openai' && this.apiKey) {
+      env.OPENAI_API_KEY = this.apiKey;
+    }
+
+    return env;
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    const apiValid = this.apiKey ? await this.validateApiKey(this.apiKey) : false;
-    const cli = this.checkClaudeCli();
+    let apiValid = false;
+    if (this.apiKey) {
+      const config: AIProviderConfig = {
+        provider: this.provider,
+        apiKey: this.apiKey,
+        endpoint: this.endpoint ?? undefined,
+        model: this.model ?? undefined,
+      };
+      const result = await this.validateProviderConfig(config);
+      apiValid = result.valid;
+    }
 
-    this.claudeCliAuth = cli.authenticated;
+    const cli = this.checkMakerCli();
+    this.makerCliAuth = cli.authenticated;
     this.lastCheck = Date.now();
 
     return {
@@ -136,7 +166,10 @@ export class AuthManager {
   getAuthState(): AuthState {
     return {
       apiKey: this.apiKey,
-      claudeCliAuth: this.claudeCliAuth,
+      provider: this.provider,
+      endpoint: this.endpoint,
+      model: this.model,
+      makerCliAuth: this.makerCliAuth,
       sessionValid: this.apiKey !== null,
       lastCheck: this.lastCheck,
     };
